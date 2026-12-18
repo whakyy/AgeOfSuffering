@@ -1,0 +1,624 @@
+name: Build Age of Suffering
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Generate Age of Suffering
+        shell: bash
+        run: |
+          python3 <<'PYTHON'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          root = Path("mod")
+          output = Path("build")
+          output.mkdir(exist_ok=True)
+
+          def write(path, content):
+              file = root / path
+              file.parent.mkdir(parents=True, exist_ok=True)
+              file.write_text(content, encoding="utf-8")
+
+          def data(path, content):
+              write(
+                  path,
+                  json.dumps(
+                      content,
+                      ensure_ascii=False,
+                      indent=2
+                  )
+              )
+
+          def function(name, commands):
+              write(
+                  "data/aos/function/" + name + ".mcfunction",
+                  "\n".join(commands) + "\n"
+              )
+
+          def text(message, color="white"):
+              return json.dumps(
+                  {"text": message, "color": color},
+                  ensure_ascii=False
+              )
+
+          # -----------------------------
+          # FABRIC MOD METADATA
+          # -----------------------------
+
+          data("fabric.mod.json", {
+              "schemaVersion": 1,
+              "id": "ageofsuffering",
+              "version": "0.1.0",
+              "name": "Age of Suffering",
+              "description": "Primitive Hell - Hardcore survival",
+              "authors": ["Age of Suffering Team"],
+              "environment": "*",
+              "license": "All-Rights-Reserved",
+              "depends": {
+                  "fabricloader": "*",
+                  "fabric-api": "*",
+                  "minecraft": "26.3"
+              }
+          })
+
+          # -----------------------------
+          # FUNCTION TAGS
+          # -----------------------------
+
+          data(
+              "data/minecraft/tags/function/load.json",
+              {"values": ["aos:load"]}
+          )
+
+          data(
+              "data/minecraft/tags/function/tick.json",
+              {"values": ["aos:tick"]}
+          )
+
+          # -----------------------------
+          # SCOREBOARDS
+          # -----------------------------
+
+          objectives = [
+              "aos_time",
+              "aos_stage",
+              "aos_water",
+              "aos_temp",
+              "aos_clock",
+              "aos_thirst",
+              "aos_check",
+              "aos_ok",
+              "aos_minutes",
+              "aos_const"
+          ]
+
+          load = [
+              "scoreboard objectives add " + obj + " dummy"
+              for obj in objectives
+          ]
+
+          load += [
+              "scoreboard objectives add aos trigger",
+              "scoreboard players set #minute aos_const 1200",
+              "tellraw @a " + text(
+                  "[AOS] Age of Suffering loaded!",
+                  "dark_red"
+              )
+          ]
+
+          function("load", load)
+
+          # -----------------------------
+          # PLAYER INITIALIZATION
+          # -----------------------------
+
+          function("init", [
+              "scoreboard players set @s aos_time 0",
+              "scoreboard players set @s aos_stage 0",
+              "scoreboard players set @s aos_water 100",
+              "scoreboard players set @s aos_temp 37",
+              "scoreboard players set @s aos_clock 0",
+              "scoreboard players set @s aos_thirst 0",
+              "tag @s add aos_initialized",
+              "tellraw @s " + text(
+                  "━━━━━━━━━━━━━━━━━━━━━━━━",
+                  "dark_red"
+              ),
+              "tellraw @s " + text(
+                  "AGE OF SUFFERING",
+                  "red"
+              ),
+              "tellraw @s " + text(
+                  "Добро пожаловать в эпоху страданий!",
+                  "gold"
+              ),
+              "tellraw @s " + text(
+                  "Получение верстака займёт минимум 6 часов.",
+                  "yellow"
+              ),
+              "tellraw @s " + text(
+                  "Используй /trigger aos для просмотра этапа.",
+                  "aqua"
+              ),
+              "tellraw @s " + text(
+                  "Для восстановления жажды зайди в воду.",
+                  "aqua"
+              ),
+              "tellraw @s " + text(
+                  "━━━━━━━━━━━━━━━━━━━━━━━━",
+                  "dark_red"
+              )
+          ])
+
+          # -----------------------------
+          # TICK
+          # -----------------------------
+
+          function("tick", [
+              "execute as @a[tag=!aos_initialized] run function aos:init",
+
+              "scoreboard players enable @a aos",
+
+              "execute as @a[gamemode=survival] at @s run function aos:player_tick",
+
+              "execute as @a[scores={aos=1..}] at @s run function aos:submit"
+          ])
+
+          function("player_tick", [
+              "execute if score @s aos_stage matches ..5 if score @s aos_time matches ..71999 run scoreboard players add @s aos_time 1",
+
+              "scoreboard players add @s aos_clock 1",
+
+              "execute if score @s aos_clock matches 20.. run function aos:second"
+          ])
+
+          # -----------------------------
+          # SURVIVAL SYSTEM
+          # -----------------------------
+
+          second = [
+              "scoreboard players set @s aos_clock 0",
+
+              "scoreboard players add @s aos_thirst 1",
+
+              "execute if biome ~ ~ ~ minecraft:desert run scoreboard players add @s aos_thirst 1",
+
+              "execute if biome ~ ~ ~ minecraft:badlands run scoreboard players add @s aos_thirst 1",
+
+              "execute if score @s aos_thirst matches 30.. run scoreboard players remove @s aos_water 1",
+
+              "execute if score @s aos_thirst matches 30.. run scoreboard players set @s aos_thirst 0",
+
+              "execute if block ~ ~ ~ minecraft:water run scoreboard players add @s aos_water 3",
+
+              "execute if score @s aos_water matches 101.. run scoreboard players set @s aos_water 100",
+
+              "execute if score @s aos_water matches ..-1 run scoreboard players set @s aos_water 0",
+
+              "execute if score @s aos_water matches ..25 run effect give @s minecraft:weakness 3 0 true",
+
+              "execute if score @s aos_water matches ..10 run effect give @s minecraft:slowness 3 0 true",
+
+              "execute if score @s aos_water matches 0 run damage @s 1 minecraft:starve",
+
+              "function aos:temperature",
+
+              "function aos:hud"
+          ]
+
+          function("second", second)
+
+          # -----------------------------
+          # TEMPERATURE
+          # -----------------------------
+
+          function("temperature", [
+              "scoreboard players set @s aos_temp 37",
+
+              "execute if biome ~ ~ ~ minecraft:desert run scoreboard players set @s aos_temp 41",
+
+              "execute if biome ~ ~ ~ minecraft:badlands run scoreboard players set @s aos_temp 40",
+
+              "execute if biome ~ ~ ~ minecraft:snowy_plains run scoreboard players set @s aos_temp 33",
+
+              "execute if biome ~ ~ ~ minecraft:ice_spikes run scoreboard players set @s aos_temp 30",
+
+              "execute if biome ~ ~ ~ minecraft:frozen_peaks run scoreboard players set @s aos_temp 29",
+
+              "execute if biome ~ ~ ~ minecraft:snowy_taiga run scoreboard players set @s aos_temp 32",
+
+              "execute if block ~ ~ ~ minecraft:water run scoreboard players remove @s aos_temp 3",
+
+              "execute if block ~ ~-1 ~ minecraft:campfire[lit=true] run scoreboard players add @s aos_temp 5",
+
+              "execute if block ~1 ~ ~ minecraft:campfire[lit=true] run scoreboard players add @s aos_temp 4",
+
+              "execute if block ~-1 ~ ~ minecraft:campfire[lit=true] run scoreboard players add @s aos_temp 4",
+
+              "execute if block ~ ~ ~1 minecraft:campfire[lit=true] run scoreboard players add @s aos_temp 4",
+
+              "execute if block ~ ~ ~-1 minecraft:campfire[lit=true] run scoreboard players add @s aos_temp 4",
+
+              "execute if score @s aos_temp matches ..33 run effect give @s minecraft:slowness 3 0 true",
+
+              "execute if score @s aos_temp matches ..30 run damage @s 1 minecraft:freeze",
+
+              "execute if score @s aos_temp matches 40.. run effect give @s minecraft:weakness 3 0 true",
+
+              "execute if score @s aos_temp matches 41.. run damage @s 1 minecraft:on_fire"
+          ])
+
+          # -----------------------------
+          # HUD
+          # -----------------------------
+
+          hud = [
+              {"text": "Жажда: ", "color": "aqua"},
+              {
+                  "score": {
+                      "name": "@s",
+                      "objective": "aos_water"
+                  },
+                  "color": "blue"
+              },
+              {"text": "% | ", "color": "gray"},
+              {"text": "Температура: ", "color": "gold"},
+              {
+                  "score": {
+                      "name": "@s",
+                      "objective": "aos_temp"
+                  },
+                  "color": "yellow"
+              },
+              {"text": "°C | ", "color": "gray"},
+              {"text": "Этап: ", "color": "green"},
+              {
+                  "score": {
+                      "name": "@s",
+                      "objective": "aos_stage"
+                  },
+                  "color": "green"
+              },
+              {"text": "/6", "color": "green"}
+          ]
+
+          function("hud", [
+              "title @s actionbar " +
+              json.dumps(hud, ensure_ascii=False)
+          ])
+
+          # -----------------------------
+          # PROGRESSION
+          # -----------------------------
+
+          stages = [
+              {
+                  "name": "Каменный век",
+                  "items": [
+                      ("minecraft:flint", "Кремень", 24),
+                      ("minecraft:stick", "Палки", 48),
+                      ("minecraft:wheat_seeds", "Семена", 32)
+                  ]
+              },
+              {
+                  "name": "Обработка камня",
+                  "items": [
+                      ("minecraft:cobblestone", "Булыжник", 96),
+                      ("minecraft:flint", "Кремень", 32),
+                      ("minecraft:gravel", "Гравий", 64)
+                  ]
+              },
+              {
+                  "name": "Лесозаготовка",
+                  "items": [
+                      ("#minecraft:logs", "Брёвна", 96),
+                      ("minecraft:stick", "Палки", 64),
+                      ("minecraft:flint", "Кремень", 16)
+                  ]
+              },
+              {
+                  "name": "Первобытное ремесло",
+                  "items": [
+                      ("minecraft:leather", "Кожа", 12),
+                      ("minecraft:string", "Нить", 24),
+                      ("#minecraft:planks", "Доски", 128)
+                  ]
+              },
+              {
+                  "name": "Создание конструкции",
+                  "items": [
+                      ("#minecraft:logs", "Брёвна", 128),
+                      ("minecraft:cobblestone", "Булыжник", 128),
+                      ("minecraft:string", "Нить", 32),
+                      ("minecraft:leather", "Кожа", 16)
+                  ]
+              },
+              {
+                  "name": "Первый верстак",
+                  "items": [
+                      ("#minecraft:planks", "Доски", 192),
+                      ("minecraft:stick", "Палки", 128),
+                      ("minecraft:flint", "Кремень", 48),
+                      ("minecraft:string", "Нить", 32),
+                      ("minecraft:leather", "Кожа", 24)
+                  ]
+              }
+          ]
+
+          submit = [
+              "scoreboard players set @s aos 0",
+              "scoreboard players operation @s aos_minutes = @s aos_time",
+              "scoreboard players operation @s aos_minutes /= #minute aos_const"
+          ]
+
+          submit.append(
+              "execute if score @s aos_stage matches 6.. run tellraw @s " +
+              text("Все первобытные этапы завершены!", "green")
+          )
+
+          for index in reversed(range(len(stages))):
+              submit.append(
+                  f"execute if score @s aos_stage matches {index} run function aos:stage_{index}"
+              )
+
+          function("submit", submit)
+
+          for index, stage in enumerate(stages):
+
+              commands = [
+                  "scoreboard players set @s aos_ok 1",
+
+                  "tellraw @s " + text(
+                      "━━━━━━━━━━━━━━━━━━━━━━━━",
+                      "dark_gray"
+                  ),
+
+                  "tellraw @s " + text(
+                      f"Этап {index+1}/6: {stage['name']}",
+                      "gold"
+                  )
+              ]
+
+              time_message = [
+                  {"text": "Время: ", "color": "aqua"},
+                  {
+                      "score": {
+                          "name": "@s",
+                          "objective": "aos_minutes"
+                      }
+                  },
+                  {"text": "/60 минут", "color": "aqua"}
+              ]
+
+              commands.append(
+                  "tellraw @s " +
+                  json.dumps(time_message, ensure_ascii=False)
+              )
+
+              for item, label, amount in stage["items"]:
+
+                  commands.append(
+                      f"execute store result score @s aos_check run clear @s {item} 0"
+                  )
+
+                  commands.append(
+                      f"execute if score @s aos_check matches ..{amount-1} run scoreboard players set @s aos_ok 0"
+                  )
+
+                  commands.append(
+                      f"execute if score @s aos_check matches ..{amount-1} run tellraw @s " +
+                      text(f"✘ {label}: требуется {amount}", "red")
+                  )
+
+                  commands.append(
+                      f"execute if score @s aos_check matches {amount}.. run tellraw @s " +
+                      text(f"✔ {label}: {amount}", "green")
+                  )
+
+              commands += [
+                  "execute if score @s aos_time matches ..71999 run scoreboard players set @s aos_ok 0",
+
+                  "execute if score @s aos_time matches ..71999 run tellraw @s " +
+                  text("Необходимо развиваться ещё некоторое время.", "yellow"),
+
+                  f"execute if score @s aos_ok matches 1 run function aos:complete_{index}"
+              ]
+
+              function(f"stage_{index}", commands)
+
+              complete = []
+
+              for item, label, amount in stage["items"]:
+                  complete.append(
+                      f"clear @s {item} {amount}"
+                  )
+
+              complete += [
+                  "scoreboard players add @s aos_stage 1",
+                  "scoreboard players set @s aos_time 0",
+
+                  "tellraw @s " + text(
+                      "Этап успешно завершён!",
+                      "green"
+                  ),
+
+                  "playsound minecraft:entity.player.levelup master @s ~ ~ ~ 1 1"
+              ]
+
+              if index == 5:
+                  complete += [
+                      "give @s minecraft:crafting_table 1",
+
+                      "title @s title " + text(
+                          "ПЕРВЫЙ ВЕРСТАК",
+                          "gold"
+                      ),
+
+                      "title @s subtitle " + text(
+                          "Первобытная эпоха завершена!",
+                          "yellow"
+                      ),
+
+                      "tellraw @s " + text(
+                          "Поздравляем! Ты пережил эпоху страданий.",
+                          "green"
+                      )
+                  ]
+
+              function(f"complete_{index}", complete)
+
+          # -----------------------------
+          # RECIPES
+          # -----------------------------
+
+          def recipe(path, pattern, keys, result, count=1):
+              data(
+                  path,
+                  {
+                      "type": "minecraft:crafting_shaped",
+                      "category": "misc",
+                      "pattern": pattern,
+                      "key": keys,
+                      "result": {
+                          "id": result,
+                          "count": count
+                      }
+                  }
+              )
+
+          # Replace normal crafting table recipe
+          # with inaccessible survival ingredients.
+
+          recipe(
+              "data/minecraft/recipe/crafting_table.json",
+              ["BB", "BB"],
+              {"B": "minecraft:barrier"},
+              "minecraft:crafting_table"
+          )
+
+          # Primitive pickaxe
+
+          recipe(
+              "data/aos/recipe/primitive_pickaxe.json",
+              ["FF", "SS"],
+              {
+                  "F": "minecraft:flint",
+                  "S": "minecraft:stick"
+              },
+              "minecraft:wooden_pickaxe"
+          )
+
+          # Primitive axe
+
+          recipe(
+              "data/aos/recipe/primitive_axe.json",
+              ["FF", " S"],
+              {
+                  "F": "minecraft:flint",
+                  "S": "minecraft:stick"
+              },
+              "minecraft:wooden_axe"
+          )
+
+          # Primitive shovel
+
+          recipe(
+              "data/aos/recipe/primitive_shovel.json",
+              ["F", "S"],
+              {
+                  "F": "minecraft:flint",
+                  "S": "minecraft:stick"
+              },
+              "minecraft:wooden_shovel"
+          )
+
+          # Primitive knife substitute
+
+          recipe(
+              "data/aos/recipe/primitive_knife.json",
+              ["FS", "S "],
+              {
+                  "F": "minecraft:flint",
+                  "S": "minecraft:stick"
+              },
+              "minecraft:wooden_sword"
+          )
+
+          # Plant string substitute
+
+          recipe(
+              "data/aos/recipe/plant_string.json",
+              ["WW", "WW"],
+              {
+                  "W": "minecraft:wheat_seeds"
+              },
+              "minecraft:string"
+          )
+
+          # -----------------------------
+          # JSON VALIDATION
+          # -----------------------------
+
+          for file in root.rglob("*.json"):
+              json.loads(file.read_text(encoding="utf-8"))
+              print("Valid JSON:", file)
+
+          assert (root / "fabric.mod.json").exists()
+
+          # -----------------------------
+          # BUILD JAR
+          # -----------------------------
+
+          jar = output / "AgeOfSuffering-0.1.0+26.3.jar"
+
+          with zipfile.ZipFile(
+              jar,
+              "w",
+              zipfile.ZIP_DEFLATED
+          ) as archive:
+
+              for file in root.rglob("*"):
+                  if file.is_file():
+                      archive.write(
+                          file,
+                          file.relative_to(root).as_posix()
+                      )
+
+          with zipfile.ZipFile(jar, "r") as archive:
+              assert archive.testzip() is None
+              assert "fabric.mod.json" in archive.namelist()
+
+          print("================================")
+          print("AGE OF SUFFERING")
+          print("JAR PACKAGING SUCCESSFUL")
+          print("================================")
+          print(jar)
+
+          PYTHON
+
+      - name: Upload Age of Suffering JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgeOfSuffering-Fabric-26.3
+          path: build/*.jar
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload generated source resources
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgeOfSuffering-Source
+          path: mod/
+          retention-days: 30
